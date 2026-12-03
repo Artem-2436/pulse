@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Пульс — что происходит прямо сейчас</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<style>
+:root{--bg:#0b0d12;--card:#141821;--bd:#232a38;--tx:#e8ecf3;--mu:#8590a6;--ac:#ff4d6d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:inherit;text-decoration:none}.m{color:var(--mu)}
+#app{max-width:620px;margin:0 auto;min-height:100dvh;border-inline:1px solid var(--bd)}
+nav{position:sticky;top:0;z-index:5;display:flex;gap:4px;align-items:center;padding:10px 12px;background:#0b0d12e6;backdrop-filter:blur(10px);border-bottom:1px solid var(--bd)}
+nav .logo{font-weight:800;font-size:20px;color:var(--ac);margin-right:auto}nav a,nav button{padding:6px 10px;border-radius:99px;background:none;border:0;color:var(--tx);font:inherit;cursor:pointer}nav a:hover,nav button:hover{background:var(--card)}
+.btn{background:var(--ac);color:#fff;border:0;border-radius:99px;padding:8px 18px;font:600 14px inherit;cursor:pointer}.btn.o{background:none;border:1px solid var(--bd);color:var(--tx)}.btn:disabled{opacity:.5}
+input,textarea{width:100%;background:var(--card);border:1px solid var(--bd);color:var(--tx);border-radius:10px;padding:11px;font:inherit;outline:none}input:focus,textarea:focus{border-color:var(--ac)}
+textarea{resize:none;height:70px}.comp{padding:12px;border-bottom:1px solid var(--bd)}.comp .r{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
+.tabs{display:flex;border-bottom:1px solid var(--bd)}.tabs a{flex:1;text-align:center;padding:12px;color:var(--mu)}.tabs a.on{color:var(--tx);box-shadow:inset 0 -3px var(--ac)}
+.post{display:flex;gap:10px;padding:12px;border-bottom:1px solid var(--bd)}.av{flex:none;width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,var(--ac),#7c5cff);display:grid;place-items:center;font-weight:700}
+.b{min-width:0;flex:1}.h{display:flex;gap:4px;flex-wrap:wrap;align-items:center}.t{margin:3px 0 6px;white-space:pre-wrap;word-break:break-word;cursor:pointer}.t a{color:#5aa9ff}
+.a{display:flex;gap:18px}.a button,.a a,.x{background:none;border:0;color:var(--mu);cursor:pointer;font:inherit;padding:0}.a button.on{color:var(--ac)}.x{margin-left:auto}
+.pad{padding:16px}.auth{padding:28px 20px;display:grid;gap:12px}.auth h1{margin:0;color:var(--ac);font-size:34px}
+.cover{height:110px;background:linear-gradient(120deg,#ff4d6d55,#7c5cff55)}.prof{padding:12px 16px;border-bottom:1px solid var(--bd)}.prof .av{width:72px;height:72px;font-size:28px;margin-top:-48px;border:4px solid var(--bg)}
+.row{display:flex;justify-content:space-between;align-items:flex-start}.chat{display:grid;gap:6px;padding:12px}.bub{max-width:78%;padding:8px 12px;border-radius:16px;background:var(--card)}.bub.me{margin-left:auto;background:var(--ac)}
+.send{display:flex;gap:8px;padding:10px;position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--bd)}
+.err{color:#ff8a8a}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// Ключи можно вписать сюда или ввести на экране настройки (сохранятся в localStorage).
+const CFG={url:'',key:''};
+const app=document.getElementById('app');
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=s=>esc(s).replace(/(^|\s)#([\p{L}\d_]+)/gu,'$1<a href="#/search/%23$2">#$2</a>').replace(/(^|\s)@([a-z0-9_]{3,20})/g,'$1<a href="#/u/$2">@$2</a>');
+const ago=d=>{const s=(Date.now()-new Date(d))/1e3;return s<60?'сейчас':s<3600?Math.floor(s/60)+' мин':s<86400?Math.floor(s/3600)+' ч':new Date(d).toLocaleDateString('ru')};
+let sb,me=null,myLikes=new Set(),myFollows=new Set(),chan=null,authMode='login';
+
+async function start(){
+  const u=CFG.url||localStorage.sbUrl,k=CFG.key||localStorage.sbKey;
+  if(!u||!k){app.innerHTML=`<div class="auth"><h1>Пульс</h1><p class="m">Введите данные проекта Supabase (Settings → API).</p><input id="u" placeholder="Project URL: https://xxxx.supabase.co"><input id="k" placeholder="anon / publishable key"><button class="btn" id="sv">Сохранить</button></div>`;
+    $('#sv').onclick=()=>{localStorage.sbUrl=$('#u').value.trim();localStorage.sbKey=$('#k').value.trim();location.reload()};return}
+  sb=supabase.createClient(u,k);
+  sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_IN'||ev==='SIGNED_OUT')init()});
+  await init();
+}
+async function init(){await loadMe();route()}
+async function loadMe(){
+  const{data:{session}}=await sb.auth.getSession();
+  if(!session){me=null;return}
+  const{data}=await sb.from('pls_profiles').select('*').eq('id',session.user.id).single();
+  me=data;if(!me)return;
+  const[l,f]=await Promise.all([sb.from('pls_likes').select('post_id').eq('user_id',me.id),sb.from('pls_follows').select('followee_id').eq('follower_id',me.id)]);
+  myLikes=new Set((l.data||[]).map(x=>x.post_id));myFollows=new Set((f.data||[]).map(x=>x.followee_id));
+  if(chan)sb.removeChannel(chan);
+  chan=sb.channel('dm').on('postgres_changes',{event:'INSERT',schema:'public',table:'pls_messages',filter:'recipient_id=eq.'+me.id},()=>{if(location.hash.startsWith('#/messages'))route()}).subscribe();
+}
+
+function authView(msg=''){
+  const reg=authMode==='reg';
+  app.innerHTML=`<div class="auth"><h1>Пульс</h1><p class="m">Что происходит прямо сейчас</p>
+  ${reg?'<input id="un" placeholder="Логин (a-z, 0-9, _)"><input id="dn" placeholder="Имя">':''}
+  <input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Пароль (от 6 символов)" autocomplete="${reg?'new':'current'}-password">
+  <div class="err">${esc(msg)}</div><button class="btn" id="go">${reg?'Создать аккаунт':'Войти'}</button>
+  <a href="#" id="sw" class="m">${reg?'Уже есть аккаунт? Войти':'Нет аккаунта? Зарегистрироваться'}</a></div>`;
+  $('#sw').onclick=e=>{e.preventDefault();authMode=reg?'login':'reg';authView()};
+  $('#go').onclick=async()=>{
+    const email=$('#em').value.trim(),password=$('#pw').value;let r;
+    if(reg){const username=$('#un').value.trim().toLowerCase();
+      if(!/^[a-z0-9_]{3,20}$/.test(username))return authView('Логин: 3–20 символов a-z, 0-9, _');
+      r=await sb.auth.signUp({email,password,options:{data:{username,display_name:$('#dn').value.trim()||username}}});
+      if(!r.error&&!r.data.session)return authView('Проверьте почту для подтверждения.');
+    }else r=await sb.auth.signInWithPassword({email,password});
+    if(r.error)authView(r.error.message);
+  };
+}
+
+function shell(){
+  if(!$('#view'))app.innerHTML=`<nav><a class="logo" href="#/">Пульс</a><a href="#/">Главная</a><a href="#/search">🔍</a><a href="#/messages">✉</a><a href="#/u/${me.username}">Профиль</a><button id="out">Выйти</button></nav><div id="view"></div>`;
+  $('#out').onclick=()=>sb.auth.signOut();
+}
+async function route(){
+  if(!me)return authView();
+  shell();const v=$('#view');
+  const p=(location.hash.slice(1)||'/').split('/').filter(Boolean).map(decodeURIComponent);
+  try{
+    if(!p.length)await feed(v);else if(p[0]==='u')await profile(v,p[1]);else if(p[0]==='post')await postPage(v,+p[1]);
+    else if(p[0]==='messages')await(p[1]?chat(v,p[1]):inbox(v));else if(p[0]==='search')await search(v,p[1]||'');
+    else v.innerHTML='<p class="pad m">Страница не найдена</p>';
+  }catch(e){v.innerHTML='<p class="pad err">Ошибка: '+esc(e.message)+'</p>'}
+}
+addEventListener('hashchange',()=>me&&route());
+
+const card=p=>`<article class="post"><a class="av" href="#/u/${p.username}">${esc((p.display_name||p.username)[0]).toUpperCase()}</a><div class="b">
+<div class="h"><a href="#/u/${p.username}"><b>${esc(p.display_name||p.username)}</b> <span class="m">@${p.username}</span></a><span class="m">· ${ago(p.created_at)}</span>${p.user_id===me.id?`<button class="x" data-del="${p.id}">✕</button>`:''}</div>
+<div class="t" onclick="location.hash='#/post/${p.id}'">${fmt(p.content)}</div>
+<div class="a"><a href="#/post/${p.id}">💬 ${p.reply_count}</a><button data-like="${p.id}" class="${myLikes.has(p.id)?'on':''}">♥ <i>${p.like_count}</i></button></div></div></article>`;
+const composer=(r)=>`<div class="comp"><textarea maxlength="280" placeholder="${r?'Напишите ответ':'Что происходит?'}"></textarea><div class="r"><span class="m cnt">280</span><button class="btn" data-send="${r||''}">${r?'Ответить':'Опубликовать'}</button></div></div>`;
+const list=a=>a.length?a.map(card).join(''):'<p class="pad m">Пока пусто.</p>';
+
+async function feed(v){
+  const tab=sessionStorage.tab||'all';
+  v.innerHTML=`<div class="tabs"><a href="#" data-tab="all" class="${tab==='all'?'on':''}">Для вас</a><a href="#" data-tab="fol" class="${tab==='fol'?'on':''}">Подписки</a></div>${composer()}<div id="l"></div>`;
+  let q=sb.from('pls_post_feed').select('*').is('reply_to',null).order('created_at',{ascending:false}).limit(50);
+  if(tab==='fol')q=q.in('user_id',[...myFollows,me.id]);
+  const{data,error}=await q;if(error)throw error;$('#l').innerHTML=list(data);
+}
+async function postPage(v,id){
+  const{data:p}=await sb.from('pls_post_feed').select('*').eq('id',id).maybeSingle();
+  if(!p)return v.innerHTML='<p class="pad m">Пост не найден.</p>';
+  const{data:rs}=await sb.from('pls_post_feed').select('*').eq('reply_to',id).order('created_at');
+  v.innerHTML=card(p)+composer(id)+list(rs||[]);
+}
+async function profile(v,name){
+  const{data:u}=await sb.from('pls_profiles').select('*').eq('username',name).maybeSingle();
+  if(!u)return v.innerHTML='<p class="pad m">Такого аккаунта нет.</p>';
+  const c=q=>q.then(r=>r.count||0);
+  const[fr,fg,ps]=await Promise.all([c(sb.from('pls_follows').select('*',{count:'exact',head:true}).eq('followee_id',u.id)),c(sb.from('pls_follows').select('*',{count:'exact',head:true}).eq('follower_id',u.id)),sb.from('pls_post_feed').select('*').eq('user_id',u.id).order('created_at',{ascending:false}).limit(50)]);
+  const mine=u.id===me.id;
+  v.innerHTML=`<div class="cover"></div><div class="prof"><div class="row"><div class="av">${esc((u.display_name||u.username)[0]).toUpperCase()}</div>
+  ${mine?'<button class="btn o" data-edit>Изменить</button>':`<span><a class="btn o" href="#/messages/${u.username}">✉</a> <button class="btn${myFollows.has(u.id)?' o':''}" data-follow="${u.id}">${myFollows.has(u.id)?'Вы читаете':'Читать'}</button></span>`}</div>
+  <h2 style="margin:8px 0 0">${esc(u.display_name||u.username)}</h2><div class="m">@${u.username}</div><p>${esc(u.bio)}</p><div class="m"><b style="color:var(--tx)">${fg}</b> читаемых · <b style="color:var(--tx)">${fr}</b> читателей</div>
+  <div id="ed" hidden style="display:grid;gap:8px;margin-top:10px"><input id="edn" value="${esc(u.display_name)}" maxlength="40"><textarea id="edb" maxlength="160" placeholder="О себе">${esc(u.bio)}</textarea><button class="btn" data-saveprof>Сохранить</button></div></div>${list(ps.data||[])}`;
+  $('#ed').hidden=true;
+}
+async function search(v,q){
+  v.innerHTML=`<div class="comp"><input id="q" placeholder="Поиск по постам, людям и #хештегам" value="${esc(q)}"></div><div id="l"></div>`;
+  $('#q').onkeydown=e=>{if(e.key==='Enter')location.hash='#/search/'+encodeURIComponent(e.target.value.trim())};
+  if(!q)return;const like='%'+q.replace(/[%_]/g,'')+'%';
+  const[ps,us]=await Promise.all([sb.from('pls_post_feed').select('*').ilike('content',like).order('created_at',{ascending:false}).limit(30),q[0]==='#'?{data:[]}:sb.from('pls_profiles').select('*').or(`username.ilike.${like},display_name.ilike.${like}`).limit(8)]);
+  $('#l').innerHTML=(us.data||[]).map(u=>`<a class="post" href="#/u/${u.username}"><span class="av">${esc((u.display_name||u.username)[0]).toUpperCase()}</span><div><b>${esc(u.display_name)}</b><div class="m">@${u.username}</div></div></a>`).join('')+list(ps.data||[]);
+}
+async function inbox(v){
+  const{data}=await sb.from('pls_messages').select('*').or(`sender_id.eq.${me.id},recipient_id.eq.${me.id}`).order('created_at',{ascending:false}).limit(200);
+  const last=new Map();for(const m of data||[]){const o=m.sender_id===me.id?m.recipient_id:m.sender_id;if(!last.has(o))last.set(o,m)}
+  const ids=[...last.keys()];const{data:ps}=ids.length?await sb.from('pls_profiles').select('*').in('id',ids):{data:[]};
+  v.innerHTML=`<div class="comp"><input id="nu" placeholder="Новое сообщение: введите логин и Enter"></div>`+((ps||[]).map(u=>{const m=last.get(u.id);return`<a class="post" href="#/messages/${u.username}"><span class="av">${esc((u.display_name||u.username)[0]).toUpperCase()}</span><div class="b"><b>${esc(u.display_name)}</b> <span class="m">@${u.username} · ${ago(m.created_at)}</span><div class="m">${esc(m.content.slice(0,80))}</div></div></a>`}).join('')||'<p class="pad m">Сообщений пока нет.</p>');
+  $('#nu').onkeydown=e=>{if(e.key==='Enter'&&e.target.value.trim())location.hash='#/messages/'+e.target.value.trim().replace(/^@/,'').toLowerCase()};
+}
+async function chat(v,name){
+  const{data:u}=await sb.from('pls_profiles').select('*').eq('username',name).maybeSingle();
+  if(!u)return v.innerHTML='<p class="pad m">Пользователь не найден.</p>';
+  const{data}=await sb.from('pls_messages').select('*').or(`and(sender_id.eq.${me.id},recipient_id.eq.${u.id}),and(sender_id.eq.${u.id},recipient_id.eq.${me.id})`).order('created_at').limit(300);
+  v.innerHTML=`<div class="comp"><a href="#/u/${u.username}"><b>${esc(u.display_name)}</b> <span class="m">@${u.username}</span></a></div><div class="chat">${(data||[]).map(m=>`<div class="bub${m.sender_id===me.id?' me':''}">${esc(m.content)}</div>`).join('')}</div><div class="send"><input id="mi" maxlength="1000" placeholder="Сообщение"><button class="btn" data-msg="${u.id}">➤</button></div>`;
+  scrollTo(0,document.body.scrollHeight);
+}
+
+document.addEventListener('input',e=>{if(e.target.matches('.comp textarea'))e.target.closest('.comp').querySelector('.cnt').textContent=280-e.target.value.length});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-like],[data-del],[data-follow],[data-send],[data-msg],[data-tab],[data-edit],[data-saveprof]');if(!b||!me)return;
+  const d=b.dataset;
+  if(d.tab!==undefined){e.preventDefault();sessionStorage.tab=d.tab;route()}
+  else if(d.like){const id=+d.like,on=myLikes.has(id),n=b.querySelector('i');
+    if(on){myLikes.delete(id);n.textContent=+n.textContent-1;b.classList.remove('on');await sb.from('pls_likes').delete().match({user_id:me.id,post_id:id})}
+    else{myLikes.add(id);n.textContent=+n.textContent+1;b.classList.add('on');await sb.from('pls_likes').insert({user_id:me.id,post_id:id})}}
+  else if(d.del){if(confirm('Удалить пост?')){await sb.from('pls_posts').delete().eq('id',+d.del);route()}}
+  else if(d.follow){if(myFollows.has(d.follow)){myFollows.delete(d.follow);await sb.from('pls_follows').delete().match({follower_id:me.id,followee_id:d.follow})}else{myFollows.add(d.follow);await sb.from('pls_follows').insert({follower_id:me.id,followee_id:d.follow})}route()}
+  else if(d.send!==undefined){const t=b.closest('.comp').querySelector('textarea'),c=t.value.trim();if(!c)return;b.disabled=true;
+    const{error}=await sb.from('pls_posts').insert({user_id:me.id,content:c,reply_to:d.send?+d.send:null});if(error)alert(error.message);route()}
+  else if(d.msg){const i=$('#mi'),c=i.value.trim();if(!c)return;const{error}=await sb.from('pls_messages').insert({sender_id:me.id,recipient_id:d.msg,content:c});if(error)alert(error.message);route()}
+  else if(d.edit){const ed=$('#ed');ed.hidden=!ed.hidden}
+  else if(d.saveprof){const{data}=await sb.from('pls_profiles').update({display_name:$('#edn').value.trim()||me.username,bio:$('#edb').value.trim()}).eq('id',me.id).select().single();if(data)me=data;route()}
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='mi'){e.preventDefault();document.querySelector('[data-msg]').click()}});
+start();
+</script>
+</body>
+</html>
